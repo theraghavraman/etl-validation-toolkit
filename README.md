@@ -1,131 +1,42 @@
 # ETLGuard
 
-**Bad rows in a CSV, Excel or API feed reach the database unnoticed; ETLGuard stops them first and tells you which field failed and why.**
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A[CSV / Excel / REST API] --> B[Source records + lineage]
-    B --> C[Cleaning]
-    C --> D[Pydantic + dataset checks]
-    D -->|accepted| E[MySQL staging]
-    E --> F[Append / replace / upsert / SCD2]
-    F --> G[Count reconciliation]
-    G --> H[Atomic audit + batch ledger]
-    D -->|rejected| I[CSV + JSON rejects]
-    H --> J[Run summary]
-    I --> J
-    D -. shared engine .-> K[Browser: Pyodide + SQLite]
-```
-
-## Quickstart
-
-No install: open the [live demo](https://theraghavraman.github.io/etl-validation-toolkit/) and load the sample feed.
-
-From source, with Python 3.11 or newer. Validation needs no database:
-
-```bash
-git clone https://github.com/theraghavraman/etl-validation-toolkit.git
-```
-
-```bash
-python -m pip install ./etl-validation-toolkit
-```
-
-```bash
-etlguard validate etl-validation-toolkit/src/etlguard/examples/pipelines/customers_clean.yaml
-```
-
-That prints a run summary and writes a JSON summary and a rejects report to `etl-validation-toolkit/reports/`. Swap in `customers.yaml` to see a dirty feed fail with exit code 1. To load into MySQL, see [Load into MySQL](#load-into-mysql).
-
----
-
 [![CI](https://github.com/theraghavraman/etl-validation-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/theraghavraman/etl-validation-toolkit/actions/workflows/ci.yml)
 [![MySQL 8 tests](https://github.com/theraghavraman/etl-validation-toolkit/actions/workflows/mysql8-staging-gate.yml/badge.svg)](https://github.com/theraghavraman/etl-validation-toolkit/actions/workflows/mysql8-staging-gate.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Ftheraghavraman.github.io%2Fetl-validation-toolkit%2Fcoverage.json)](https://github.com/theraghavraman/etl-validation-toolkit/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB)
-[![MIT License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-[**Try the live demo →**](https://theraghavraman.github.io/etl-validation-toolkit/) · [User guide](docs/USER_GUIDE.md) · [Downloads](https://github.com/theraghavraman/etl-validation-toolkit/releases/latest) · [Configuration reference](docs/configuration.md)
+ETLGuard is a small Python package for the step before a load. It reads a CSV, Excel file or REST API feed, cleans it, and validates each row against a Pydantic model. Bad rows are set aside with the field and the reason. Only the good rows go into MySQL.
 
-ETLGuard is a Python toolkit for cleaning CSV, Excel and REST API feeds, validating records with Pydantic, and loading accepted rows into MySQL. Each run produces a summary and rejected records with the exact field and reason. A YAML pipeline defines the data contract, cleaning rules, quality thresholds and destination.
+You describe a pipeline in one YAML file: where the data comes from, how to clean it, what counts as valid, and where it goes. The sample data is all made up.
 
-It brings familiar ETL controls—business keys, rejected rows, source/target reconciliation and SCD Type 2 history—into a reusable Python package. All included datasets are synthetic.
+Try it in the browser (no install): https://theraghavraman.github.io/etl-validation-toolkit/
 
-![ETLGuard interactive data quality lab](docs/images/demo.png)
+![ETLGuard browser demo](docs/images/demo.png)
 
-## What it does
+## Quick start
 
-- **Read:** CSV, Excel and JSON REST APIs with pagination and retries.
-- **Clean:** whitespace, column names, null tokens, dates, numbers, case and accepted duplicates.
-- **Validate:** typed Pydantic models, cross-field rules, business-key uniqueness, reference sets, row counts and null thresholds.
-- **Explain rejects:** CSV/JSON reports retain the source row, original data, field and error reason. Multiple errors on one record still count as one rejected row.
-- **Load MySQL:** append, transactional replacement, upsert and SCD Type 2 history through staging tables.
-- **Reconcile:** rollback on a source/target count mismatch. Commit target changes, success audit and batch ledger in the same transaction.
-- **Retry safely:** a repeated batch UUID with the same request returns the committed result; changed input or configuration using that UUID is refused.
-- **Try in a browser:** the same validation engine runs in Pyodide, with an in-memory SQLite destination.
-
-## Try it without installing Python
-
-Open the [live demo](https://theraghavraman.github.io/etl-validation-toolkit/). Wait for the Python runtime to load, select Customer or Transaction, then load the sample or drop a UTF-8 CSV up to 5 MB. Inspect accepted/rejected rows and download accepted CSV, rejected CSV or summary JSON. Download a schema template to prepare your own feed. If runtime startup fails, click **Retry loading Python**.
-
-CSV contents are processed inside the browser. Startup downloads Pyodide and its libraries from a CDN. The demo uses SQLite in memory; MySQL connections and API ingestion are available through the Python package.
-
-<details>
-<summary>Run the browser demo locally</summary>
+Python 3.11+. You don't need a database just to validate.
 
 ```bash
 git clone https://github.com/theraghavraman/etl-validation-toolkit.git
 cd etl-validation-toolkit
-python3 scripts/serve_demo.py
-```
-
-Source downloads also include `Launch ETL Guard.command` for macOS, `Launch ETL Guard.cmd` for Windows and `Launch ETL Guard.sh` for Linux. The launcher chooses an available local port. Keep its terminal open while using the app; press Ctrl+C to stop it.
-</details>
-
-## Install and validate
-
-Requires Python 3.11 or newer. Validation works without a database. Read the [user guide](docs/USER_GUIDE.md) for a complete walkthrough.
-
-After installing a release wheel, create a working example with:
-
-```bash
-etlguard --version
-etlguard init my-pipeline
-etlguard validate my-pipeline/pipeline.yaml
-```
-
-```bash
-git clone https://github.com/theraghavraman/etl-validation-toolkit.git
-cd etl-validation-toolkit
-python3 -m venv .venv
-source .venv/bin/activate
-# Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 
-# Passing feed: exit 0; writes JSON summary and reject reports
-etlguard validate src/etlguard/examples/pipelines/customers_clean.yaml
-
-# Dirty feed: intentionally exits 1 because its reject rate exceeds the threshold
-etlguard validate src/etlguard/examples/pipelines/customers.yaml
-
+etlguard validate src/etlguard/examples/pipelines/customers_clean.yaml   # passes
+etlguard validate src/etlguard/examples/pipelines/customers.yaml         # fails on purpose, exit 1
 etlguard profile src/etlguard/examples/data/customers_messy.csv
 ```
 
-You can also install the wheel from [Releases](https://github.com/theraghavraman/etl-validation-toolkit/releases). This project is not currently published on PyPI.
+Each run writes a JSON summary and a rejects file (CSV and JSON) to `reports/`. On the messy sample you get:
 
-### Example result
+| Read | Accepted | Rejected | Duplicates dropped |
+|---:|---:|---:|---:|
+| 8 | 4 | 3 | 1 |
 
-The bundled messy customer feed gives:
+That's a bad email, a bad date and an end date before the start date. That's well over the 5% reject limit, so the batch stops before anything is loaded.
 
-| Rows read | Accepted | Rejected | Duplicates dropped | MySQL writes during validation |
-|---:|---:|---:|---:|---:|
-| 8 | 4 | 3 | 1 | 0 |
+To start your own: `etlguard init my-pipeline`. Wheels are on the [releases page](https://github.com/theraghavraman/etl-validation-toolkit/releases). It isn't on PyPI.
 
-The rejected records contain an invalid email, an invalid date and an invalid date interval. The configured 5% rejection limit fails this batch before loading. See the [sample rejects CSV](docs/sample_rejects.csv) and [JSON](docs/sample_rejects.json).
-
-### Configure a pipeline
+## A pipeline file
 
 ```yaml
 pipeline: customers_daily
@@ -153,11 +64,9 @@ output:
   directory: reports
 ```
 
-Paths are relative to the YAML file. Define your own Pydantic `BaseModel` and use `your_package.models:YourModel` for a custom contract. See the [complete configuration reference](docs/configuration.md).
+Paths are relative to the YAML file. To use your own contract, point `model` at your own Pydantic class (`your_package.models:YourModel`). Every option is in [docs/configuration.md](docs/configuration.md).
 
-## Load into MySQL
-
-The local example uses MySQL 8 in Docker. Existing MySQL 8 installations work too.
+## Loading into MySQL
 
 ```bash
 docker compose up -d --wait mysql
@@ -166,78 +75,47 @@ etlguard init-db
 etlguard run src/etlguard/examples/pipelines/customers_clean.yaml
 ```
 
-| Mode | Behavior |
+| Mode | What it does |
 |---|---|
-| `append` | Insert every accepted row. |
-| `truncate_insert` | Replace using transactional DELETE + INSERT; empty or partially rejected feeds are blocked by default. |
-| `upsert` | Insert new business keys and update matching keys. |
-| `scd2` | Keep history using `effective_from`, `effective_to` and `is_current`. |
+| `append` | Inserts every accepted row |
+| `truncate_insert` | Replaces the table in one transaction. Refuses empty or partly rejected feeds by default |
+| `upsert` | Inserts new keys, updates existing ones |
+| `scd2` | Keeps history with `effective_from`, `effective_to` and `is_current` |
 
-For a retryable scheduled batch, supply a stable UUID:
+Loads go through a staging table. If the source and target row counts don't match, the load is rolled back. The data, the audit row and the batch record are committed together.
+
+If a scheduled job might retry, give it a fixed batch id. Re-running the same batch returns the earlier result instead of loading twice. Re-running it with different input is refused.
 
 ```bash
 etlguard run path/to/pipeline.yaml --batch-id 11111111-1111-4111-8111-111111111111
 etlguard batch-status 11111111-1111-4111-8111-111111111111
 ```
 
-MySQL tables must use InnoDB. Writers to a target are serialized with an advisory lock; SCD2 also has a unique active-row constraint. Since version 0.1.3, ETLGuard uses READ COMMITTED on load connections to avoid metadata gap-lock deadlocks between different targets. Existing table migrations and writes from other systems require coordination.
+Tables must be InnoDB. Writers to the same target take an advisory lock, and load connections use READ COMMITTED to avoid gap-lock deadlocks.
 
-## Architecture notes
-
-The diagram is at the [top of this page](#architecture).
-
-The validation core has no MySQL imports. Database loading is imported only when needed. The browser bundles the shared Python modules and calls the same engine used by the CLI.
-
-## Python API
+## From Python
 
 ```python
 from etlguard import Pipeline
 
-result = Pipeline.from_yaml(
-    "src/etlguard/examples/pipelines/customers_clean.yaml"
-).run(dry_run=True)
-assert result.ok
-print(result.rows_valid, result.rows_rejected, result.summary_json)
+result = Pipeline.from_yaml("src/etlguard/examples/pipelines/customers_clean.yaml").run(dry_run=True)
+print(result.rows_valid, result.rows_rejected)
 ```
 
-## Development and verification
-
-For a code review, start with the [pipeline](src/etlguard/pipeline.py), [MySQL loader](src/etlguard/loaders/mysql.py), and [design decisions](docs/design-decisions.md).
+## Development
 
 ```bash
-python -m pip install -e ".[dev]"
 ruff check .
 mypy src/etlguard
-python -m unittest discover -s scripts -p 'test_*.py'
-
-# Against a disposable MySQL database:
-export ETLGUARD_TEST_MYSQL_URL="$ETLGUARD_DATABASE_URL"
-pytest -q --cov=etlguard --cov-branch --cov-report=term-missing --cov-fail-under=85
-python scripts/build_demo_bundle.py
-python -m build
+pytest -q --cov=etlguard
 ```
 
-Without `ETLGUARD_TEST_MYSQL_URL`, local MySQL integration tests are skipped. GitHub CI provisions MySQL and runs them. The [staging workflow](https://github.com/theraghavraman/etl-validation-toolkit/actions/workflows/mysql8-staging-gate.yml) also checks MySQL 8.0/8.4 with Python 3.11/3.13, including an isolated shadow load, identical retry and independent row reconciliation.
+The MySQL tests run only when `ETLGUARD_TEST_MYSQL_URL` is set. CI sets up MySQL and runs them on 8.0 and 8.4. The browser demo uses the same validation code through Pyodide, with SQLite in memory. You can run it locally with `python3 scripts/serve_demo.py`.
 
-For browser checks: `python -m pip install -e ".[browser]"`, `python -m playwright install chromium`, then `python scripts/verify_browser.py`.
+If you're reading the code, start with [pipeline.py](src/etlguard/pipeline.py), the [MySQL loader](src/etlguard/loaders/mysql.py) and [design-decisions.md](docs/design-decisions.md). The full walkthrough is in the [user guide](docs/USER_GUIDE.md).
 
-Read [the release verification report](docs/verification-v0.1.4.md) for the checks performed on this release.
+## Limits
 
-## Documentation
+CSVs are read as a stream, but the accepted rows and dataset-level checks stay in memory. That's fine for normal batch files but not for huge ones. The browser demo only takes CSV (up to 5 MB) and forgets everything when you close it.
 
-- [User guide: installation, schemas, browser exports, CLI and MySQL](docs/USER_GUIDE.md)
-- [Product scope and acceptance](docs/product-completion.md)
-- [Full interactive engineering and operations manual](docs/ETLGuard-v0.1.3-Manual.pdf)
-- [Configuration reference](docs/configuration.md)
-- [Deployment and release](docs/deployment.md)
-- [Design decisions](docs/design-decisions.md)
-- [MySQL staging and controlled pilot](docs/mysql8-staging-and-pilot-gate.md)
-- [Independent shadow reconciliation](docs/phase-3-shadow-reconciliation.md)
-
-## Scope and limits
-
-CSV reading is streamed, but accepted records and dataset checks are held in memory. This version suits ordinary batch jobs; large feeds need a measured memory budget. The browser handles CSV only, displays up to 250 rows per view, and keeps its SQLite data only for the current run.
-
-Public release and successful synthetic tests establish the demonstrated behavior. The v0.1.3 engineering manual remains a reference for database operations; the current user guide covers v0.1.4. A business database deployment needs target-specific load, recovery and performance checks. Earlier v0.1.2 reports are historical evidence.
-
-Developed by [Raghav Raman](https://github.com/theraghavraman). MIT license; see [LICENSE](LICENSE) and [CHANGELOG](CHANGELOG.md).
+MIT. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
