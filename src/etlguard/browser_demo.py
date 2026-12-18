@@ -47,10 +47,12 @@ def validate_csv(csv_text: str, selected_model: str = "Customer") -> str:
         for row_number, values in enumerate(reader, start=2):
             if not values:
                 values = [""] * len(headers)
-            if len(values) > len(headers):
-                raise ValueError("A CSV row has more fields than its header")
-            if len(values) < len(headers):
-                raise ValueError("A CSV row has fewer fields than its header")
+            # Same logical record numbering and message as the CLI CsvSource.
+            if len(values) != len(headers):
+                raise ValueError(
+                    f"CSV row {row_number} has {len(values)} fields; "
+                    f"its header has {len(headers)}"
+                )
             yield SourceRecord(
                 dict(zip(headers, values, strict=True)),
                 Lineage("browser-upload", row_number, datetime.now(timezone.utc), batch_id),
