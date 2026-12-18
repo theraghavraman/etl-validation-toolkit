@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "etl-validation-toolkit"
-version = "0.1.4"
+version = "0.2.1"
 description = "Typed, config-driven ETL data quality gates and MySQL load reconciliation."
 readme = "README.md"
 requires-python = ">=3.11"

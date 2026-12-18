@@ -56,6 +56,12 @@ class SourceSettings(StrictSettings):
             raise ValueError("API sources require url")
         if len(self.delimiter) != 1 or self.delimiter in {"\r", "\n", '"'}:
             raise ValueError("delimiter must be one character, excluding newline and quote")
+        if self.type != "excel" and (self.skip_rows or self.sheet != 0):
+            # Silently ignoring these would read the wrong rows or sheet.
+            raise ValueError("skip_rows and sheet apply only to Excel sources; "
+                             "use header_row to skip leading CSV lines")
+        if self.type != "csv" and self.delimiter != ",":
+            raise ValueError("delimiter applies only to CSV sources")
         return self
 
 
@@ -68,6 +74,9 @@ class CleaningSettings(StrictSettings):
     date_formats: list[str] = Field(default_factory=lambda: [
         "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y.%m.%d"
     ])
+    # "reject" refuses a date that two formats read differently (03/04/2026);
+    # "first_match" keeps the pre-0.2 behaviour of trusting the first format.
+    ambiguous_dates: Literal["reject", "first_match"] = "reject"
     number_columns: list[str] = Field(default_factory=list)
     lowercase: list[str] = Field(default_factory=list)
     uppercase: list[str] = Field(default_factory=list)

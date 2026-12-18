@@ -7,6 +7,7 @@ let result = null;
 let currentTab = "reject";
 let busy = true;
 let runtimeAttempt = 0;
+const MAX_TABLE_ROWS = 250; // The downloads always hold every row.
 
 function setBusy(value) {
   busy = value;
@@ -49,7 +50,7 @@ function presentTable(rows, keys, errorColumn) {
   }
   thead.append(header); table.append(thead);
   const tbody = document.createElement("tbody");
-  for (const row of rows.slice(0, 250)) {
+  for (const row of rows.slice(0, MAX_TABLE_ROWS)) {
     const tr = document.createElement("tr");
     for (const key of keys) {
       const cell = document.createElement("td");
@@ -85,6 +86,17 @@ function failInput(message) {
   setStatus(message);
 }
 
+function shownNote(count) {
+  return count > MAX_TABLE_ROWS ? ` · showing the first ${MAX_TABLE_ROWS}, download for all` : "";
+}
+
+function errorSummary() {
+  const counts = Object.entries(result.error_counts_by_type || {}).sort((a, b) => b[1] - a[1]);
+  if (!counts.length) return "Errors: 0";
+  const [type, count] = counts[0];
+  return `Errors: ${result.rejected_rows.length} · most common ${type} (${count})`;
+}
+
 function renderTab(tab) {
   currentTab = tab;
   for (const name of ["reject", "valid", "json"]) {
@@ -94,10 +106,10 @@ function renderTab(tab) {
   if (!result) return;
   if (tab === "reject") {
     presentTable(result.rejected_rows, ["source_row_number", "field", "error_type", "error_message", "raw_value"], "error_message");
-    setValue("row-caption", `${result.rejected_rows.length} detailed error record(s), one per error`);
+    setValue("row-caption", `${result.rejected_rows.length} detailed error record(s), one per error${shownNote(result.rejected_rows.length)}`);
   } else if (tab === "valid") {
     presentTable(result.valid_rows, Object.keys(result.valid_rows[0] || {}));
-    setValue("row-caption", `${result.rows_valid} rows accepted by Pydantic`);
+    setValue("row-caption", `${result.rows_valid} rows accepted by Pydantic${shownNote(result.rows_valid)}`);
   } else {
     const pre = document.createElement("pre");
     pre.textContent = JSON.stringify(summaryData(), null, 2);
@@ -124,7 +136,7 @@ async function validate() {
     setValue("rows-rejected", result.rows_rejected);
     setValue("rows-loaded", result.rows_loaded_sqlite);
     setValue("deduped", `Duplicates dropped: ${result.duplicates_dropped}`);
-    setValue("errors", `Errors: ${result.rejected_rows.length}`);
+    setValue("errors", errorSummary());
     setValue("result-label", "VALIDATED LOCALLY");
     for (const id of ["download", "download-valid", "download-summary"]) $(id).disabled = false;
     renderTab("reject");
@@ -177,7 +189,10 @@ $("dropzone").addEventListener("click", () => { if (!busy) $("file").click(); })
 $("dropzone").addEventListener("keydown", (e) => { if (!busy && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); $("file").click(); } });
 $("file").addEventListener("change", (e) => loadFile(e.target.files[0]));
 $("dropzone").addEventListener("dragover", (e) => { e.preventDefault(); $("dropzone").classList.add("dragging"); });
-$("dropzone").addEventListener("dragleave", () => $("dropzone").classList.remove("dragging"));
+$("dropzone").addEventListener("dragleave", (e) => {
+  // Moving over the icon or text inside the zone fires dragleave too; keep the highlight.
+  if (!$("dropzone").contains(e.relatedTarget)) $("dropzone").classList.remove("dragging");
+});
 $("dropzone").addEventListener("drop", (e) => { e.preventDefault(); $("dropzone").classList.remove("dragging"); loadFile(e.dataTransfer.files[0]); });
 $("sample").addEventListener("click", sample);
 $("validate").addEventListener("click", validate);

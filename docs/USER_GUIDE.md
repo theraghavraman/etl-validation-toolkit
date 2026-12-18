@@ -24,7 +24,7 @@ python -m venv .venv
 source .venv/bin/activate
 # Windows PowerShell
 # .venv\Scripts\Activate.ps1
-python -m pip install path/to/etl_validation_toolkit-0.1.4-py3-none-any.whl
+python -m pip install path/to/etl_validation_toolkit-0.2.1-py3-none-any.whl
 etlguard --version
 etlguard init my-pipeline
 etlguard validate my-pipeline/pipeline.yaml

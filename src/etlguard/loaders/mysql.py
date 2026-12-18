@@ -6,7 +6,9 @@ from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from hashlib import sha256
 import json
+import math
 import re
+import struct
 from types import SimpleNamespace
 from uuid import UUID
 from decimal import Decimal
@@ -15,11 +17,11 @@ from uuid import uuid4
 
 from pydantic import BaseModel
 from sqlalchemy import (
-    BigInteger, Boolean, Column, Computed, Date, Float, Index, MetaData,
+    BigInteger, Boolean, Column, Computed, Date, Double, Float, Index, MetaData,
     Numeric, SmallInteger, String, Table, UniqueConstraint, create_engine, func, inspect,
     select, text, tuple_,
 )
-from sqlalchemy.dialects.mysql import DATETIME, insert as mysql_insert
+from sqlalchemy.dialects.mysql import DATETIME, FLOAT as MYSQL_FLOAT, insert as mysql_insert
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.schema import SchemaItem
 
@@ -47,7 +49,8 @@ def sqlalchemy_type(annotation: Any) -> Any:
     if annotation is int:
         return BigInteger()
     if annotation is float:
-        return Float()
+        # DOUBLE, not FLOAT: MySQL FLOAT keeps ~7 digits (123456.789 -> 123457).
+        return Double()
     if annotation is bool:
         return Boolean()
     if annotation is Decimal:
@@ -133,6 +136,22 @@ def build_tables(model: type[BaseModel], target: TargetSettings) -> tuple[Table,
         mysql_engine="InnoDB",
     )
     return target_table, stage_table
+
+
+BIGINT_MIN, BIGINT_MAX = -(2 ** 63), 2 ** 63 - 1
+
+
+def to_utc_naive(value: Any) -> Any:
+    """MySQL DATETIME has no offset; store aware values as UTC instead of dropping it."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _fits_single_float(value: float) -> bool:
+    """True if a MySQL single-precision FLOAT column returns the same number."""
+    single = struct.unpack("f", struct.pack("f", value))[0]
+    return float(f"{single:.6g}") == value
 
 
 def batches(items: list[Any], size: int) -> list[list[Any]]:
@@ -291,30 +310,85 @@ class MysqlLoader:
             )
 
     @staticmethod
-    def _check_decimal_storage(candidates: list[Candidate], table: Table) -> None:
-        """MySQL may round DECIMAL values without raising, even in strict SQL mode."""
+    def _check_storage(candidates: list[Candidate], table: Table) -> None:
+        """Refuse values MySQL would round, truncate or reject halfway through a load.
+
+        Checking up front names the column and source row, and nothing is written.
+        """
         for column in table.c:
             kind = column.type
-            if not isinstance(kind, Numeric) or kind.scale is None or kind.precision is None:
-                continue
+            max_chars: int | None = kind.length if isinstance(kind, String) else None
+            single_float = isinstance(kind, MYSQL_FLOAT) and (
+                kind.precision is None or kind.precision <= 24
+            )
+            precision: int | None = None
+            scale: int | None = None
+            if isinstance(kind, Numeric) and not isinstance(kind, Float):
+                precision, scale = kind.precision, kind.scale
             for candidate in candidates:
                 value = candidate.data.get(column.name)
-                if not isinstance(value, Decimal):
+                if value is None:
                     continue
-                if not value.is_finite():
-                    raise ValueError(f"Non-finite decimal in {column.name}")
-                digits = list(value.as_tuple().digits)
-                exponent = int(value.as_tuple().exponent)
-                while digits and digits[-1] == 0:
-                    digits.pop()
-                    exponent += 1
-                fractional = max(-exponent, 0) if digits else 0
-                integer = max(len(digits) + exponent, 0) if digits else 0
-                if fractional > kind.scale or integer > kind.precision - kind.scale:
+                where = f"{column.name} (source row {candidate.lineage.source_row_number})"
+                if max_chars is not None and isinstance(value, str) and len(value) > max_chars:
                     raise ValueError(
-                        f"Decimal in {column.name} does not fit DECIMAL"
-                        f"({kind.precision},{kind.scale}); refusing silent rounding"
+                        f"Text in {where} has {len(value)} characters; the column allows "
+                        f"{max_chars}. Add max_length to the model so such rows are rejected"
                     )
+                if isinstance(value, float):
+                    if not math.isfinite(value):
+                        raise ValueError(f"Non-finite number in {where}; MySQL cannot store it")
+                    if single_float and not _fits_single_float(value):
+                        raise ValueError(
+                            f"Number {value!r} in {where} would lose precision in a MySQL "
+                            "FLOAT column; change the column to DOUBLE"
+                        )
+                if isinstance(value, int) and not isinstance(value, bool) and isinstance(
+                    kind, BigInteger
+                ) and not BIGINT_MIN <= value <= BIGINT_MAX:
+                    raise ValueError(f"Integer in {where} is outside the BIGINT range")
+                if precision is not None and scale is not None and isinstance(value, Decimal):
+                    if not value.is_finite():
+                        raise ValueError(f"Non-finite decimal in {where}")
+                    digits = list(value.as_tuple().digits)
+                    exponent = int(value.as_tuple().exponent)
+                    while digits and digits[-1] == 0:
+                        digits.pop()
+                        exponent += 1
+                    fractional = max(-exponent, 0) if digits else 0
+                    integer = max(len(digits) + exponent, 0) if digits else 0
+                    if fractional > scale or integer > precision - scale:
+                        raise ValueError(
+                            f"Decimal in {where} does not fit DECIMAL"
+                            f"({precision},{scale}); refusing silent rounding"
+                        )
+
+    # Backward-compatible name for callers of the 0.1.x method.
+    _check_decimal_storage = _check_storage
+
+    @staticmethod
+    def _check_staged_keys(conn: Connection, stage_table: Table, batch_id: str,
+                           target: TargetSettings) -> None:
+        """Find business keys the DATABASE treats as equal, e.g. 'c001' and 'C001'.
+
+        MySQL's default collation ignores case and accents, so Python's own
+        duplicate check misses these and ON DUPLICATE KEY would silently keep
+        only the last row.
+        """
+        key_columns = [stage_table.c[key] for key in target.key]
+        clash = conn.execute(
+            select(*key_columns, func.count().label("rows"))
+            .where(stage_table.c["__etl_batch_id"] == batch_id)
+            .group_by(*key_columns).having(func.count() > 1).limit(1)
+        ).first()
+        if clash is not None:
+            shown = ", ".join(f"{key}={value!r}"
+                              for key, value in zip(target.key, clash[:-1], strict=True))
+            raise ValueError(
+                f"{clash[-1]} rows in this batch have the same business key ({shown}) "
+                "once the database ignores letter case or accents; fix the feed or "
+                "normalise the key with cleaning.uppercase/lowercase"
+            )
 
     def load(
         self, candidates: list[Candidate], batch_id: str,
@@ -356,8 +430,8 @@ class MysqlLoader:
                 target_table = Table(target.table, MetaData(), autoload_with=conn)
                 stage_table = Table(f"stg_{target.table}", MetaData(), autoload_with=conn)
                 self._check_schema(model, target, target_table, stage_table)
-                self._check_decimal_storage(candidates, target_table)
-                self._check_decimal_storage(candidates, stage_table)
+                self._check_storage(candidates, target_table)
+                self._check_storage(candidates, stage_table)
                 self._check_transactional_storage([
                     target.table, stage_table.name, auditor.table.name, auditor.commits.name,
                 ])
@@ -383,14 +457,16 @@ class MysqlLoader:
                         "__etl_id": str(uuid4()),
                         "__etl_batch_id": batch_id,
                         "__etl_source_row_number": item.lineage.source_row_number,
-                        "__etl_ingested_at": item.lineage.ingested_at.replace(tzinfo=None),
-                        **item.data,
+                        "__etl_ingested_at": to_utc_naive(item.lineage.ingested_at),
+                        **{name: to_utc_naive(value) for name, value in item.data.items()},
                     } for item in candidates]
                     conn.execute(stage_table.delete().where(
                         stage_table.c["__etl_batch_id"] == batch_id
                     ))
                     for chunk in batches(stage_rows, target.batch_size):
                         conn.execute(stage_table.insert(), chunk)
+                    if target.mode in {"upsert", "scd2"}:
+                        self._check_staged_keys(conn, stage_table, batch_id, target)
                     staged = conn.execute(select(stage_table).where(
                         stage_table.c["__etl_batch_id"] == batch_id
                     )).mappings().all()
@@ -488,15 +564,18 @@ class MysqlLoader:
             for chunk in batches(records, target.batch_size):
                 conn.execute(table.insert(), [{"__etl_id": str(uuid4()), **row} for row in chunk])
             return LoadCounts(len(records), 0)
-        existing: set[tuple[Any, ...]] = set()
+        # Count matches in SQL so the database's collation decides what "same key"
+        # means. Keys in a batch are already known not to collide with each other.
+        updated = 0
         for chunk in batches(records, target.batch_size):
             keys = [tuple(row[key] for key in target.key) for row in chunk]
             if len(target.key) == 1:
                 condition = table.c[target.key[0]].in_([value[0] for value in keys])
             else:
                 condition = tuple_(*(table.c[key] for key in target.key)).in_(keys)
-            selected = conn.execute(select(*(table.c[key] for key in target.key)).where(condition))
-            existing.update(tuple(row) for row in selected)
+            updated += conn.execute(
+                select(func.count()).select_from(table).where(condition)
+            ).scalar_one()
         for chunk in batches(records, target.batch_size):
             values = [{"__etl_id": str(uuid4()), **row} for row in chunk]
             statement = mysql_insert(table).values(values)
@@ -506,5 +585,4 @@ class MysqlLoader:
             conn.execute(statement.on_duplicate_key_update(**{
                 name: statement.inserted[name] for name in update_fields
             }))
-        updated = sum(tuple(row[key] for key in target.key) in existing for row in records)
         return LoadCounts(len(records) - updated, updated)
