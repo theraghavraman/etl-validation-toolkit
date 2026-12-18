@@ -16,18 +16,42 @@ def snake_case(value: str) -> str:
     return value.strip("_").lower()
 
 
-def date_iso(value: Any, formats: list[str]) -> Any:
+class CleaningError(ValueError):
+    """A value that cannot be cleaned safely; the row is rejected against ``field``."""
+
+    def __init__(self, field: str, message: str, error_type: str = "cleaning"):
+        super().__init__(message)
+        self.field = field
+        self.error_type = error_type
+
+
+class AmbiguousDateError(ValueError):
+    """A date string that two configured formats read as different calendar days."""
+
+
+def date_iso(value: Any, formats: list[str], reject_ambiguous: bool = False) -> Any:
     if isinstance(value, datetime):
         return value.date().isoformat()
     if isinstance(value, date):
         return value.isoformat()
     if not isinstance(value, str):
         return value
+    readings: dict[str, str] = {}
     for fmt in formats:
         try:
-            return datetime.strptime(value, fmt).date().isoformat()
+            parsed = datetime.strptime(value, fmt).date().isoformat()
         except ValueError:
             continue
+        if not reject_ambiguous:
+            return parsed
+        readings.setdefault(parsed, fmt)
+    if len(readings) > 1:
+        # 03/04/2026 is 3 April with %d/%m/%Y but 4 March with %m/%d/%Y. Guessing
+        # silently would load a wrong date, so the row is rejected instead.
+        options = ", ".join(f"{day} ({fmt})" for day, fmt in readings.items())
+        raise AmbiguousDateError(f"ambiguous date {value!r} could be {options}")
+    if readings:
+        return next(iter(readings))
     return value  # Pydantic reports a bad date, rather than silently dropping it.
 
 
@@ -69,7 +93,11 @@ class Cleaner:
             if isinstance(value, str) and value.casefold() in self.null_tokens:
                 value = None
             if value is not None and name in self.dates:
-                value = date_iso(value, self.rules.date_formats)
+                try:
+                    value = date_iso(value, self.rules.date_formats,
+                                     self.rules.ambiguous_dates == "reject")
+                except AmbiguousDateError as exc:
+                    raise CleaningError(name, str(exc), "ambiguous_date") from exc
             if value is not None and name in self.numbers:
                 value = decimal_number(value)
             if isinstance(value, str) and name in self.lowercase:
@@ -77,6 +105,8 @@ class Cleaner:
             if isinstance(value, str) and name in self.uppercase:
                 value = value.upper()
             if name in result:
-                raise ValueError(f"Two incoming columns normalise to the same name: {name}")
+                raise CleaningError(
+                    name, f"Two incoming columns normalise to the same name: {name}",
+                )
             result[name] = value
         return result

@@ -24,6 +24,7 @@ python -m pip install -e ".[dev]"
 etlguard validate src/etlguard/examples/pipelines/customers_clean.yaml   # passes
 etlguard validate src/etlguard/examples/pipelines/customers.yaml         # fails on purpose, exit 1
 etlguard profile src/etlguard/examples/data/customers_messy.csv
+etlguard validate src/etlguard/examples/pipelines/customers.yaml --json   # for CI
 ```
 
 Each run writes a JSON summary and a rejects file (CSV and JSON) to `reports/`. On the messy sample you get:
@@ -90,6 +91,8 @@ If a scheduled job might retry, give it a fixed batch id. Re-running the same ba
 etlguard run path/to/pipeline.yaml --batch-id 11111111-1111-4111-8111-111111111111
 etlguard batch-status 11111111-1111-4111-8111-111111111111
 ```
+
+Before anything is written, values MySQL would round, cut short or reject are refused with the column and source row named. Time-zone-aware datetimes are stored in UTC, and business keys are compared using the database's own collation, so `c001` and `C001` can't silently overwrite each other.
 
 Tables must be InnoDB. Writers to the same target take an advisory lock, and load connections use READ COMMITTED to avoid gap-lock deadlocks.
 

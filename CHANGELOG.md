@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.2.1 — 2026-12-18
+
+### Fixed
+
+- `etlguard profile` now counts dates that two formats read as different days (such as `03/04/2026`) in a new `ambiguous_dates` field, and prints a warning under the table. Before, it called the column a clean `date` even though a pipeline would reject those rows as `ambiguous_date` since 0.2.0.
+- The profile table no longer cuts column names short (`custo…`) on narrow terminals, and shows whole numbers as `1200` instead of `1200.0`. `--json` output is unchanged apart from the new field.
+- The browser demo's bundled Python core still reported version 0.1.4. It's rebuilt, and `scripts/build_demo_bundle.py` now writes a byte-for-byte reproducible ZIP, so the bundle only changes when the code does.
+
+### Changed
+
+- Browser demo: tables say when they show only the first 250 rows (the downloads always hold every row), the error count names the most common error type, and the drop zone no longer flickers while a file is dragged over its icon.
+
+## 0.2.0 — 2026-12-18
+
+### Fixed: silent data changes during MySQL loads
+
+- `float` fields now create `DOUBLE` columns. Single-precision `FLOAT` rounded values to about seven digits without any error (123456.789 became 123457). Loads into an existing `FLOAT` column that would lose precision are refused.
+- Time-zone-aware datetimes are stored in UTC. The offset used to be dropped, so 10:00+05:30 was stored as 10:00.
+- `upsert` and `scd2` now check business keys in the database after staging. Under MySQL's case- and accent-insensitive collation, `c001` and `C001` in one batch used to collapse into one row while the run reported two inserts. Such batches are now refused, and an existing key with different letter case counts as an update.
+- Text longer than its column, non-finite numbers and out-of-range integers are refused before anything is written, with the column and source row named, instead of failing midway with a raw database error. Decimal errors now name the source row too.
+
+### Changed
+
+- **Behaviour change:** a date that two configured formats read as different days (for example `03/04/2026`) is now rejected as `ambiguous_date` instead of silently taking the first format. Set `cleaning.ambiguous_dates: first_match` for the old behaviour. The sample feeds give the same results as before.
+- Dataset `unique` checks no longer call rows with an empty optional key duplicates, matching SQL `UNIQUE`.
+- `skip_rows` and `sheet` on a CSV source, and `delimiter` on a non-CSV source, are configuration errors instead of being ignored.
+- Cleaning rejects name the column that failed, and composite-key rejects show every key part.
+- All SCD2 versions written by one batch share one `effective_from` timestamp.
+
+### Added
+
+- `etlguard validate --json` and `etlguard run --json` print the run summary as JSON for CI and schedulers; configuration errors are JSON too.
+- `etlguard profile` reads Excel files, takes `--delimiter`, `--encoding`, `--sheet` and `--json`, detects date columns, understands currency and accounting negatives, and shows the most common value and the longest text per column (useful for `max_length`).
+- Regression tests for every fix, including four new real MySQL 8 integration tests.
+
 ## 0.1.4 — 2026-11-12
 
 - Refuse malformed CSV row widths instead of allowing implicit index inference and silent cell loss. Reject duplicate/empty CSV and Excel headers before parsing can rewrite them.

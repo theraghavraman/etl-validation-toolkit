@@ -95,7 +95,8 @@ class ValidationEngine:
             except ValueError as exc:
                 result.rejects.append(reject(
                     record.lineage.batch_id, record.lineage.source_row_number,
-                    "__row__", "cleaning", str(exc), record.data, record.data,
+                    getattr(exc, "field", "__row__"), getattr(exc, "error_type", "cleaning"),
+                    str(exc), record.data, record.data,
                 ))
                 result.rejected_source_rows.add(
                     (record.lineage.source_name, record.lineage.source_row_number)

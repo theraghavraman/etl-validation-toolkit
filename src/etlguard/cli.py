@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from importlib.resources import files
 from pathlib import Path
@@ -14,7 +15,7 @@ from rich.table import Table
 
 from etlguard.config import ConfigError, load_config
 from etlguard.pipeline import Pipeline, RunResult
-from etlguard.profile import profile_csv
+from etlguard.profile import profile_file
 
 app = typer.Typer(help="ETL Guard: fail bad data before it reaches MySQL.", no_args_is_help=True)
 console = Console()
@@ -90,21 +91,34 @@ def show_summary(result: RunResult) -> None:
     console.print(f"Rejects: {result.reject_csv}")
 
 
-def _execute(path: Path, dry_run: bool, batch_id: str | None = None) -> None:
+JSON_HELP = "Print the run summary as JSON on stdout (for CI and schedulers)"
+
+
+def _execute(path: Path, dry_run: bool, batch_id: str | None = None,
+             as_json: bool = False) -> None:
     try:
         result = Pipeline.from_yaml(path).run(dry_run=dry_run, batch_id=batch_id)
     except (ConfigError, ValueError) as exc:
-        console.print(f"[red]Configuration error:[/red] {exc}")
+        if as_json:
+            typer.echo(json.dumps({"status": "config_error", "failures": [str(exc)]}))
+        else:
+            console.print(f"[red]Configuration error:[/red] {exc}")
         raise typer.Exit(code=2) from exc
-    show_summary(result)
+    if as_json:
+        typer.echo(result.model_dump_json(indent=2))
+    else:
+        show_summary(result)
     if not result.ok:
         raise typer.Exit(code=1)
 
 
 @app.command()
-def validate(config: Annotated[Path, typer.Argument(help="YAML pipeline configuration")]) -> None:
+def validate(
+    config: Annotated[Path, typer.Argument(help="YAML pipeline configuration")],
+    as_json: bool = typer.Option(False, "--json", help=JSON_HELP),
+) -> None:
     """Dry run: write rejects + summary; never touch the database."""
-    _execute(config, dry_run=True)
+    _execute(config, dry_run=True, as_json=as_json)
 
 
 @app.command()
@@ -113,29 +127,63 @@ def run(
     batch_id: str | None = typer.Option(
         None, "--batch-id", help="Stable UUID for safe retry after an unknown commit outcome"
     ),
+    as_json: bool = typer.Option(False, "--json", help=JSON_HELP),
 ) -> None:
     """Validate, stage, transactionally merge and audit a pipeline run."""
-    _execute(config, dry_run=False, batch_id=batch_id)
+    _execute(config, dry_run=False, batch_id=batch_id, as_json=as_json)
 
 
 @app.command("profile")
-def profile_command(path: Annotated[Path, typer.Argument(help="CSV feed to inspect")]) -> None:
-    """Show types, null %, distinct count and min/max by column."""
+def profile_command(
+    path: Annotated[Path, typer.Argument(help="CSV or Excel (.xlsx) feed to inspect")],
+    delimiter: str = typer.Option(",", "--delimiter", help="CSV field separator"),
+    encoding: str = typer.Option("utf-8-sig", "--encoding", help="CSV text encoding"),
+    sheet: str = typer.Option("0", "--sheet", help="Excel sheet name or 0-based number"),
+    as_json: bool = typer.Option(False, "--json", help="Print the profile as JSON"),
+) -> None:
+    """Show type, null %, distinct count, range, top value and longest text by column."""
+    sheet_ref: str | int = int(sheet) if sheet.isdigit() else sheet
     try:
-        profiles = profile_csv(path)
+        profiles = profile_file(path, encoding=encoding, delimiter=delimiter, sheet=sheet_ref)
     except (OSError, ValueError) as exc:
         console.print(f"[red]Profile error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
+    if as_json:
+        typer.echo(json.dumps(profiles, indent=2, default=str))
+        return
     table = Table(title=f"Column profile: {path.name}")
-    for heading in ["Column", "Type", "Rows", "Null %", "Distinct", "Min", "Max"]:
-        table.add_column(heading)
+    # Column names and types never shorten (you copy them into the YAML);
+    # long sample values wrap instead of the table cutting names to "cust…".
+    for heading in ["Column", "Type"]:
+        table.add_column(heading, no_wrap=True)
+    for heading in ["Rows", "Null %", "Distinct"]:
+        table.add_column(heading, justify="right", no_wrap=True)
+    for heading in ["Min", "Max", "Most common"]:
+        table.add_column(heading, overflow="fold")
+    table.add_column("Longest", justify="right")
     for entry in profiles:
+        top = (f"{entry['top_value']} (x{entry['top_count']})"
+               if entry["top_value"] is not None else "None")
         table.add_row(
             entry["column"], entry["inferred_type"], str(entry["rows"]),
             f"{entry['null_pct']:.2%}", str(entry["distinct"]),
-            str(entry["min"]), str(entry["max"]),
+            _plain(entry["min"]), _plain(entry["max"]), top, str(entry["max_length"]),
         )
     console.print(table)
+    for entry in profiles:
+        if entry.get("ambiguous_dates"):
+            console.print(
+                f"[yellow]{entry['column']}:[/yellow] {entry['ambiguous_dates']} value(s) "
+                "could be two different days (e.g. 03/04/2026). A pipeline rejects them "
+                "as ambiguous_date unless cleaning.date_formats lists only the feed's format."
+            )
+
+
+def _plain(value: object) -> str:
+    """Show 1200.0 as 1200 in the table; JSON output keeps the real number."""
+    if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
+        return str(int(value))
+    return str(value)
 
 
 @app.command("init-db")
