@@ -25,17 +25,18 @@ def scd2_merge(
     versions = 0
     track = (tracked_columns or [name for name in rows[0] if name not in keys]) if rows else []
     # UTC naive DATETIME(6) is stored consistently without local timezone conversion.
+    # One timestamp per batch: every version a batch creates shares effective_from.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     for row in rows:
         predicate = and_(*(table.c[key] == row[key] for key in keys), table.c.is_current.is_(True))
         current = conn.execute(select(table).where(predicate).with_for_update()).mappings().first()
         if current is None:
             conn.execute(table.insert().values(
-                **row, __etl_id=str(uuid4()), effective_from=datetime.now(timezone.utc).replace(tzinfo=None),
+                **row, __etl_id=str(uuid4()), effective_from=now,
                 effective_to=None, is_current=True,
             ))
             inserted += 1
         elif any(current[col] != row[col] for col in track):
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
             conn.execute(table.update().where(table.c.__etl_id == current["__etl_id"]).values(
                 effective_to=now, is_current=False,
             ))

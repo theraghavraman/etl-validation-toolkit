@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
+from pydantic import BaseModel, Field
 from sqlalchemy import MetaData, Table, create_engine, select
 
 from etlguard.audit import AuditWriter
@@ -343,3 +344,62 @@ def test_distinct_target_writers_do_not_deadlock_shared_metadata(mysql_engine):
             for target in targets:
                 for name in [f'stg_{target.table}', target.table]:
                     Table(name, MetaData(), autoload_with=conn).drop(conn)
+
+
+class Reading(BaseModel):
+    sensor: str = Field(max_length=10)
+    value: float
+    taken_at: datetime
+
+
+def reading(sensor="S1", value=21.5, row_number=2, taken_at=None):
+    item = Reading(sensor=sensor, value=value,
+                   taken_at=taken_at or datetime(2026, 1, 1, tzinfo=timezone.utc))
+    return Candidate(item.model_dump(mode="python"), {}, {},
+                     Lineage("integration", row_number, datetime.now(timezone.utc), "test"))
+
+
+def test_keys_equal_under_mysql_collation_are_refused(mysql_engine, table_name):
+    loader = MysqlLoader(engine=mysql_engine)
+    target = TargetSettings(table=table_name, mode="upsert", key=["sensor"])
+    with pytest.raises(ValueError, match="same business key"):
+        loader.load([reading("s1"), reading("S1", 30.0, 3)], str(uuid4()), Reading, target)
+    assert target_rows(mysql_engine, table_name) == []
+
+
+def test_upsert_counts_a_differently_cased_key_as_an_update(mysql_engine, table_name):
+    loader = MysqlLoader(engine=mysql_engine)
+    target = TargetSettings(table=table_name, mode="upsert", key=["sensor"])
+    loader.load([reading("s1")], str(uuid4()), Reading, target)
+    counts = loader.load([reading("S1", 30.0)], str(uuid4()), Reading, target)
+    assert (counts.inserted, counts.updated) == (0, 1)
+    assert [row["value"] for row in target_rows(mysql_engine, table_name)] == [30.0]
+
+
+def test_floats_keep_full_precision_and_utc(mysql_engine, table_name):
+    from datetime import timedelta
+
+    india = timezone(timedelta(hours=5, minutes=30))
+    loader = MysqlLoader(engine=mysql_engine)
+    loader.load([reading(value=123456.789, taken_at=datetime(2026, 1, 1, 10, tzinfo=india))],
+                str(uuid4()), Reading, TargetSettings(table=table_name))
+    row = target_rows(mysql_engine, table_name)[0]
+    assert float(row["value"]) == 123456.789
+    assert row["taken_at"] == datetime(2026, 1, 1, 4, 30)
+
+
+def test_existing_single_precision_float_column_refuses_rounding(mysql_engine, table_name):
+    from sqlalchemy import text
+
+    with mysql_engine.begin() as conn:
+        conn.execute(text(
+            f"CREATE TABLE `{table_name}` (`__etl_id` VARCHAR(36) PRIMARY KEY, "
+            "`sensor` VARCHAR(10) NOT NULL, `value` FLOAT NOT NULL, "
+            "`taken_at` DATETIME(6) NOT NULL) ENGINE=InnoDB"
+        ))
+    loader = MysqlLoader(engine=mysql_engine)
+    target = TargetSettings(table=table_name)
+    loader.load([reading(value=0.5)], str(uuid4()), Reading, target)
+    with pytest.raises(ValueError, match="lose precision"):
+        loader.load([reading(value=123456.789)], str(uuid4()), Reading, target)
+    assert [row["value"] for row in target_rows(mysql_engine, table_name)] == [0.5]
