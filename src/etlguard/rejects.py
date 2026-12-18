@@ -31,6 +31,15 @@ def raw_json(row: dict[str, Any]) -> str:
     return json.dumps(row, ensure_ascii=False, sort_keys=True, default=str)
 
 
+def _raw_lookup(field: str, raw_row: dict[str, Any], cleaned_row: dict[str, Any]) -> Any:
+    if field in raw_row:
+        return raw_row[field]
+    for incoming_name, original in raw_row.items():
+        if snake_case(str(incoming_name)) == field:
+            return original
+    return cleaned_row.get(field)
+
+
 def reject(
     batch_id: str,
     source_row_number: int,
@@ -43,7 +52,13 @@ def reject(
     # Preserve the original incoming cell whenever possible. Model field names
     # may have been normalized/renamed, so fall back to the cleaned value.
     raw_value = raw_row.get(field)
-    if field not in raw_row:
+    if "," in field and field not in raw_row:
+        # Composite keys (e.g. a unique check on "region,customer_id") show every part.
+        parts = [_raw_lookup(part, raw_row, cleaned_row) for part in field.split(",")]
+        raw_value = None if all(part is None for part in parts) else ",".join(
+            "" if part is None else str(part) for part in parts
+        )
+    elif field not in raw_row:
         for incoming_name, original in raw_row.items():
             normalized = snake_case(str(incoming_name))
             if normalized == field:

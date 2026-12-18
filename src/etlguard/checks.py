@@ -67,7 +67,9 @@ class DatasetChecker:
                 continue
             if self.settings.unique:
                 key = tuple(item.data.get(col) for col in self.settings.unique)
-                if key in seen:
+                # Like SQL UNIQUE, a key with a missing (None) part matches nothing,
+                # so rows with an empty optional key are not called duplicates.
+                if None not in key and key in seen:
                     problems.append(reject(
                         item.lineage.batch_id, item.lineage.source_row_number,
                         ",".join(self.settings.unique), "unique", "duplicate dataset business key",

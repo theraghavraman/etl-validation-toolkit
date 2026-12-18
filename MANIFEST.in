@@ -4,7 +4,7 @@ include docker/*.yml
 include launchers/*.command
 include launchers/*.cmd
 include launchers/*.sh
-recursive-include demo *.html *.css *.js *.zip *.csv
+recursive-include demo *.html *.css *.js *.zip *.csv *.svg *.png
 recursive-include docs *.md *.json *.csv
 recursive-include scripts *.py *.sql
 recursive-include .github/workflows *.yml
