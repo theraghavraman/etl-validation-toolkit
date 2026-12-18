@@ -16,7 +16,7 @@ Accepted rows are also inserted into a temporary SQLite table inside the browser
 
 ## Install the Python package
 
-Download the wheel from [Releases](https://github.com/theraghavraman/etl-validation-toolkit/releases/latest). Python 3.11 or newer is required.
+Download the wheel from [Releases](https://github.com/theraghavraman/etl-validation-toolkit/releases/latest) and use its file name in the install command below. Python 3.11 or newer is required.
 
 ```bash
 python -m venv .venv
@@ -24,7 +24,7 @@ python -m venv .venv
 source .venv/bin/activate
 # Windows PowerShell
 # .venv\Scripts\Activate.ps1
-python -m pip install path/to/etl_validation_toolkit-0.2.1-py3-none-any.whl
+python -m pip install path/to/etl_validation_toolkit-<version>-py3-none-any.whl
 etlguard --version
 etlguard init my-pipeline
 etlguard validate my-pipeline/pipeline.yaml
