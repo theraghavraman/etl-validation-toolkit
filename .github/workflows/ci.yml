@@ -41,6 +41,8 @@ jobs:
           path: badge-artifact
       - name: Put current coverage endpoint in deployed website
         run: cp badge-artifact/demo/coverage.json demo/coverage.json
+      - name: Add the download page at /about/
+        run: cp -R site/about demo/about
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
