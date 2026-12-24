@@ -52,6 +52,41 @@ etlguard init my-pipeline
 etlguard validate my-pipeline/pipeline.yaml</code></pre><button type="button" class="copy">Copy</button></div>
 <ul class="files"><li><a href="https://github.com/theraghavraman/etl-validation-toolkit/releases/download/v0.1.4/etl_validation_toolkit-0.1.4-py3-none-any.whl"><b>Python package</b><span>etl_validation_toolkit-0.1.4-py3-none-any.whl</span><i></i></a></li><li><a href="https://github.com/theraghavraman/etl-validation-toolkit/releases/download/v0.1.4/etl_validation_toolkit-0.1.4-source.zip"><b>Source code</b><span>etl_validation_toolkit-0.1.4-source.zip</span><i>2.9 MB</i></a></li><li><a href="https://github.com/theraghavraman/etl-validation-toolkit/releases/download/v0.1.4/ETLGuard-v0.1.3-Manual.pdf"><b>Manual</b><span>Illustrated PDF, written for 0.1.3</span><i>5.3 MB</i></a></li><li><a href="https://github.com/theraghavraman/etl-validation-toolkit/releases/download/v0.1.4/SHA256SUMS"><b>Checksums</b><span>SHA256SUMS</span><i></i></a></li></ul></div></section></main>
 <footer><div class="w"><p>ETLGuard is free and open source under the MIT licence. All sample data is made up.</p><a href="https://github.com/theraghavraman/etl-validation-toolkit">Source on GitHub</a><a href="https://github.com/theraghavraman/etl-validation-toolkit/releases">All releases</a></div></footer>
-<script>document.addEventListener('click',e=>{const z=e.target.closest('.zoom'),c=e.target.closest('.copy');if(z){const d=document.createElement('dialog'),i=z.querySelector('img').cloneNode();i.loading='eager';d.append(i);d.onclick=()=>d.close();d.onclose=()=>d.remove();document.body.append(d);d.showModal()}if(c){const t=c.parentNode.querySelector('code').textContent;(navigator.clipboard?.writeText(t)||Promise.reject()).then(()=>c.textContent='Copied',()=>c.textContent='Select and copy');setTimeout(()=>c.textContent='Copy',1800)}});</script>
+<script>document.addEventListener('click',e=>{const z=e.target.closest('.zoom'),c=e.target.closest('.copy');if(z){const d=document.createElement('dialog'),i=z.querySelector('img').cloneNode();i.loading='eager';d.append(i);d.onclick=()=>d.close();d.onclose=()=>d.remove();document.body.append(d);d.showModal()}if(c){const t=c.parentNode.querySelector('code').textContent;(navigator.clipboard?.writeText(t)||Promise.reject()).then(()=>c.textContent='Copied',()=>c.textContent='Select and copy');setTimeout(()=>c.textContent='Copy',1800)}});(async function update(repo) {
+  const load = async (u) => { const r = await fetch(u); if (!r.ok) throw r.status; return r.json(); };
+  const list = await load('https://api.github.com/repos/theraghavraman/' + repo + '/releases?per_page=20')
+    .then((l) => l.filter((r) => !r.draft && !r.prerelease).map((r) => ({ tag: r.tag_name, date: r.published_at, files: r.assets.map((f) => [f.name, f.size]) })).sort((a, b) => (a.date < b.date ? 1 : -1)))
+    .catch(() => load('/apps/releases.json').then((j) => j.apps[repo].releases)).catch(() => []); // the all-apps page keeps a copy
+  if (!list.length) return;
+  const num = /\d+(\.\d+)+/, kind = (n) => n.replace(/\d+(\.\d+)+/g, '*'), nr = (t) => (t.match(num) || [t])[0];
+  const size = (b) => (b / 1048576).toFixed(1).replace('.0', '') + ' MB', all = (q) => [...document.querySelectorAll(q)];
+  const url = (r, f) => 'https://github.com/theraghavraman/' + repo + '/releases/download/' + encodeURIComponent(r.tag) + '/' + encodeURIComponent(f[0]);
+  const path = new RegExp('https://github\\.com/theraghavraman/' + repo + '/releases/download/([^/\\s]+)/([^/\\s"\']+)');
+  const find = (u) => { const m = u.match(path); if (!m) return; const name = decodeURIComponent(m[2]); for (const r of list) { const f = r.files.find((x) => kind(x[0]) === kind(name)); if (f) return { r, f, name, tag: m[1] }; } };
+  const links = all('a').map((a) => [a, find(a.href)]).filter((x) => x[1]), i = links.length ? Math.min(...links.map((x) => list.indexOf(x[1].r))) : 0, top = list[i];
+  for (const [a, { r, f, name }] of links) {
+    a.href = url(r, f);
+    const was = nr(name), is = nr(f[0]), cell = a.querySelector('i');
+    if (was !== is) for (const t of [...a.childNodes].flatMap((n) => (n.nodeType === 3 ? [n] : [...n.childNodes])).filter((n) => n.nodeType === 3)) t.data = t.data.split(was).join(is);
+    if (cell && /MB/.test(cell.textContent)) cell.textContent = size(f[1]);
+    if (cell && r !== top) cell.textContent = [cell.textContent, 'version ' + nr(r.tag)].filter(Boolean).join(', '); // not uploaded for the newest version (yet)
+  }
+  for (const c of all('.code code')) { const x = find(c.textContent); if (x) c.textContent = c.textContent.replace(path, url(x.r, x.f)); }
+  if (links.length) {
+    all('.ver').forEach((e) => { e.textContent = nr(top.tag); });
+    all('.mb').forEach((e) => { e.textContent = size(links[0][1].f[1]); });
+    // The file names changed so much that no link fits the newest release: say so instead of staying behind.
+    const mine = links[0][1].tag.split(num)[0], next = list.find((r) => r.tag.split(num)[0] === mine);
+    if (next && list.indexOf(next) < i) document.querySelector('.files').insertAdjacentHTML('beforebegin', '<p class="fine"></p>'), Object.assign(document.querySelector('.files').previousElementSibling.appendChild(document.createElement('a')), { href: 'https://github.com/theraghavraman/' + repo + '/releases/latest', textContent: 'Version ' + nr(next.tag) + ' is out. See its files on GitHub.' });
+  } else { // A page written before the first release: add what the release has, and drop what is no longer true.
+    const os = [[/arm64.*\.apk$/i, 'Android'], [/\.apk$/i, 'Android'], [/\.dmg$/i, 'Mac'], [/\.(exe|msi)$/i, 'Windows'], [/\.(appimage|deb)$/i, 'Linux']], rel = list.find((r) => r.files.some((f) => os.some((o) => o[0].test(f[0]))));
+    if (!rel) return;
+    all('[data-until-release]').forEach((e) => (e.closest('li') || e).remove());
+    document.querySelector('.files').prepend(...rel.files.filter((f) => os.some((o) => o[0].test(f[0]))).map((f) => {
+      const li = document.createElement('li'), a = li.appendChild(document.createElement('a')), put = (t, x) => { a.appendChild(document.createElement(t)).textContent = x; };
+      a.href = url(rel, f); put('b', os.find((o) => o[0].test(f[0]))[1]); put('span', f[0]); put('i', size(f[1])); return li;
+    }));
+  }
+})("etl-validation-toolkit");</script>
 </body>
 </html>
