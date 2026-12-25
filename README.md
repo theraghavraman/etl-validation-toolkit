@@ -70,7 +70,7 @@ Paths are relative to the YAML file. To use your own contract, point `model` at 
 ## Loading into MySQL
 
 ```bash
-docker compose up -d --wait mysql
+docker compose -f docker/compose.yml up -d --wait mysql
 export ETLGUARD_DATABASE_URL='mysql+pymysql://etlguard:etlguard_local_only@127.0.0.1:3307/etlguard'
 etlguard init-db
 etlguard run src/etlguard/examples/pipelines/customers_clean.yaml
@@ -113,9 +113,22 @@ mypy src/etlguard
 pytest -q --cov=etlguard
 ```
 
-The MySQL tests run only when `ETLGUARD_TEST_MYSQL_URL` is set. CI sets up MySQL and runs them on 8.0 and 8.4. The browser demo uses the same validation code through Pyodide, with SQLite in memory. You can run it locally with `python3 scripts/serve_demo.py`.
+The MySQL tests run only when `ETLGUARD_TEST_MYSQL_URL` is set. CI sets up MySQL and runs them on 8.0 and 8.4. The browser demo uses the same validation code through Pyodide, with SQLite in memory. You can run it locally with `python3 scripts/serve_demo.py`. Source downloads also include launchers in `launchers/`: `etlguard-demo.command` for macOS, `etlguard-demo.cmd` for Windows and `etlguard-demo.sh` for Linux.
 
 If you're reading the code, start with [pipeline.py](src/etlguard/pipeline.py), the [MySQL loader](src/etlguard/loaders/mysql.py) and [design-decisions.md](docs/design-decisions.md). The full walkthrough is in the [user guide](docs/USER_GUIDE.md).
+
+## When to use something else
+
+ETLGuard validates a file or API feed and loads it into MySQL in the same run. If you only need one of those halves, or a different place to run checks, these tools are more established.
+
+| If you need | Use | Why |
+| --- | --- | --- |
+| Checks on data already in a warehouse, Spark or a database, with generated data docs | [Great Expectations](https://greatexpectations.io) | It runs against many backends and has a large library of expectations; ETLGuard checks a feed before it is loaded |
+| Schema checks on pandas or Polars DataFrames inside your own code | [Pandera](https://pandera.readthedocs.io) | It validates DataFrames in place, including statistical checks; ETLGuard validates record by record with Pydantic |
+| Tests on models you build in the warehouse | [dbt data tests](https://docs.getdbt.com/docs/build/data-tests) | They run where the transformation runs |
+| Loading many sources without writing a model per feed | [dlt](https://dlthub.com) or [Airbyte](https://airbyte.com) | They ship connectors and infer schemas; ETLGuard needs a Pydantic contract per feed |
+
+ETLGuard fits when a feed arrives as a file or API response, every rejected row needs a reason someone can act on, and the load into MySQL (with reconciliation, retries and SCD2 history) should happen only if the batch passes.
 
 ## Limits
 
