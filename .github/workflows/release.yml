@@ -40,3 +40,10 @@ jobs:
         with:
           generate_release_notes: true
           files: dist/*
+
+  refresh-apps:
+    needs: github-release
+    uses: theraghavraman/apps/.github/workflows/request-refresh.yml@main
+    permissions: {}
+    secrets:
+      APPS_REFRESH_TOKEN: ${{ secrets.APPS_REFRESH_TOKEN }}
