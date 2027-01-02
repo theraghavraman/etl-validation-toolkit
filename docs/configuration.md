@@ -137,4 +137,4 @@ etlguard init-db                        # create audit + atomic-commit ledger (r
 - For `upsert` and `scd2`, keys are compared by the database after staging. MySQL's default collation ignores case and accents, so `c001` and `C001` are one key there. Two such rows in one batch are refused (earlier versions kept only the last one and reported two inserts), and a differently cased key that already exists counts as an update.
 - Every SCD2 version created by one batch has the same `effective_from`.
 
-See [the production-hardening runbook](production-v0.1.2.md) for migration and staging test commands.
+See [the production-hardening runbook](archive/production-v0.1.2.md) for migration and staging test commands.
